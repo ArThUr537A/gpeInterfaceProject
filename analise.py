@@ -3,6 +3,7 @@
 Substitui o antigo main.py. Não depende de como o usuário organiza as pastas
 nem do formato do arquivo: tudo é guiado por um Perfil (ver perfis.py).
 """
+import os
 import re
 import shutil
 import warnings
@@ -16,6 +17,23 @@ NOME_PASTA_SAIDA = "dados_analisados"
 EXTENSOES_TEXTO = {".csv", ".tsv", ".txt", ".dat"}
 EXTENSOES_EXCEL = {".xlsx", ".xlsm", ".xls"}
 EXTENSOES = EXTENSOES_TEXTO | EXTENSOES_EXCEL
+
+# Ao adicionar uma pasta, qualquer arquivo é aceito (inclusive sem extensão ou com
+# extensões próprias do equipamento), exceto estes tipos que claramente não são dados.
+EXTENSOES_IGNORADAS = {
+    ".py", ".pyc", ".pyw", ".exe", ".dll", ".bat", ".lnk", ".ini", ".db", ".tmp", ".log",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".tif", ".tiff",
+    ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".odt", ".zip", ".rar", ".7z", ".gz", ".tar",
+}
+
+
+def eh_arquivo_de_dados(caminho):
+    """False para arquivos ocultos/temporários e tipos que claramente não são dados."""
+    caminho = Path(caminho)
+    nome = caminho.name
+    if nome.startswith((".", "~$")) or nome.lower() in ("thumbs.db", "desktop.ini"):
+        return False
+    return caminho.suffix.lower() not in EXTENSOES_IGNORADAS
 
 
 # ---------------------------------------------------------------------------
@@ -339,3 +357,53 @@ def processar(arquivos, perfil, area, pasta_base, log=print, progresso=None,
         progresso(total, total)
     log(f"Concluído. Resultados em: {saida}")
     return {"pasta": saida, "ok": len(resultados), "falhas": falhas}
+
+
+def agrupar_por_pasta(arquivos):
+    """Agrupa os arquivos pela pasta onde estão: [(pasta, [arquivos])], pastas em ordem natural."""
+    grupos = {}
+    for a in arquivos:
+        grupos.setdefault(str(Path(a).parent), []).append(a)
+    return [(pasta, grupos[pasta]) for pasta in ordenar_natural(grupos)]
+
+
+def processar_grupos(grupos, perfil, area, log=print, progresso=None, sobrescrever=False):
+    """Analisa vários grupos de forma independente.
+
+    grupos: lista de (pasta_base, [arquivos]). Cada grupo gera a sua própria
+    <pasta_base>/dados_analisados (inclusive a extração por frequência).
+    Um grupo que falhe não impede os demais.
+    """
+    total = sum(len(arqs) + 1 for _, arqs in grupos)
+    feitos, ok, falhas, pastas = 0, 0, 0, []
+
+    for pasta_base, arquivos in grupos:
+        if len(grupos) > 1:
+            log(f"▶ {pasta_base}")
+
+        def prog(i, _n, base=feitos):
+            if progresso:
+                progresso(base + i, total)
+
+        try:
+            res = processar(arquivos, perfil, area, pasta_base, log=log,
+                            progresso=prog, sobrescrever=sobrescrever)
+            ok += res["ok"]
+            falhas += res["falhas"]
+            pastas.append(res["pasta"])
+        except Exception as erro:
+            falhas += len(arquivos)
+            log(f"✗ {pasta_base}: {erro}")
+        feitos += len(arquivos) + 1
+        if progresso:
+            progresso(feitos, total)
+
+    if not pastas:
+        raise RuntimeError("Nenhuma pasta pôde ser analisada.")
+    pasta = pastas[0]
+    if len(pastas) > 1:
+        try:
+            pasta = Path(os.path.commonpath([str(g[0]) for g in grupos]))
+        except ValueError:  # unidades diferentes (Windows)
+            pass
+    return {"pasta": pasta, "pastas": pastas, "ok": ok, "falhas": falhas}

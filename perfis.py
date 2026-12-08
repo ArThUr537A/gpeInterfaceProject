@@ -45,14 +45,13 @@ class Perfil:
         return cls(**{k: v for k, v in dados.items() if k in validos})
 
 
-def perfil_padrao():
-    """Perfil equivalente ao formato que o programa original esperava."""
+def _perfil_antigo_automatico():
+    """Perfil que versões anteriores criavam sozinhas (hoje removido)."""
     return Perfil(
         nome="Equipamento original",
         separador="\t",
         linha_cabecalho=1,
         linha_dados=2,
-        decimal=".",
         col_frequencia="Frequency (Hz)",
         col_zr="Z' (Ω)",
         col_zi="-Z'' (Ω)",
@@ -62,7 +61,10 @@ def perfil_padrao():
 
 
 def carregar():
-    """Retorna ({nome: Perfil}, nome_do_último_perfil_usado)."""
+    """Retorna ({nome: Perfil}, nome_do_último_perfil_usado).
+
+    Sem perfis salvos, retorna ({}, "").
+    """
     try:
         dados = json.loads(ARQUIVO_PERFIS.read_text(encoding="utf-8"))
         perfis = {
@@ -71,11 +73,14 @@ def carregar():
         }
         ultimo = dados.get("ultimo", "")
     except (FileNotFoundError, ValueError, AttributeError, TypeError):
-        perfis, ultimo = {}, ""
+        return {}, ""
 
-    if not perfis:
-        padrao = perfil_padrao()
-        perfis, ultimo = {padrao.nome: padrao}, padrao.nome
+    # Remove o perfil automático antigo, desde que o usuário não o tenha editado
+    antigo = _perfil_antigo_automatico()
+    if perfis.get(antigo.nome) == antigo:
+        del perfis[antigo.nome]
+        if ultimo == antigo.nome:
+            ultimo = ""
         salvar(perfis, ultimo)
     return perfis, ultimo
 
@@ -89,3 +94,21 @@ def salvar(perfis, ultimo=""):
     ARQUIVO_PERFIS.write_text(
         json.dumps(dados, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+
+
+def carregar_config():
+    """Preferências do programa (ex.: tema). Retorna {} se não houver."""
+    try:
+        dados = json.loads((PASTA_CONFIG / "config.json").read_text(encoding="utf-8"))
+        return dados if isinstance(dados, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def salvar_config(config):
+    try:
+        PASTA_CONFIG.mkdir(parents=True, exist_ok=True)
+        (PASTA_CONFIG / "config.json").write_text(
+            json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
